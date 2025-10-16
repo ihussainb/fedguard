@@ -119,9 +119,20 @@ def upload_data(bank_id):
             GLOBAL_STATE["banks"][bank_id]["status"] = "error"
         return jsonify({"error": "Failed to forward data to client."}), 500
 
+def _run_training_in_background(api_url, global_weights, bank_id):
+    """Sends a training request to a client node in a separate thread."""
+    try:
+        files = {'global_weights': pickle.dumps(global_weights)}
+        requests.post(f"{api_url}/train", files=files, timeout=300)
+        log_message(f"Training command successfully sent to bank {bank_id}.")
+    except requests.exceptions.RequestException as e:
+        log_message(f"Error sending training command to bank {bank_id}: {str(e)}")
+        with state_lock:
+            GLOBAL_STATE["banks"][bank_id]["status"] = "error"
+
 @app.route("/api/trigger-local-training/<bank_id>", methods=['POST'])
 def trigger_local_training(bank_id):
-    """Forward local training trigger to the appropriate client."""
+    """Forward local training trigger to the appropriate client asynchronously."""
     log_message(f"Received local training trigger for bank {bank_id}")
     
     with state_lock:
@@ -136,27 +147,19 @@ def trigger_local_training(bank_id):
             return jsonify({"error": f"Bank {bank_id} has no data uploaded."}), 400
         
         api_url = bank['api_url']
-        global_weights = GLOBAL_STATE["global_model"]["weights"]
+        # Deepcopy weights to prevent race conditions if the global model is updated
+        global_weights = copy.deepcopy(GLOBAL_STATE["global_model"]["weights"])
 
-    try:
-        files = {'global_weights': pickle.dumps(global_weights)}
-        response = requests.post(f"{api_url}/train", files=files, timeout=300)
-        
-        if response.status_code == 200:
-            log_message(f"Local training triggered successfully for bank {bank_id}")
-            return jsonify({"message": f"Training triggered for bank {bank_id}."})
-        else:
-            log_message(f"Failed to trigger training for bank {bank_id}: {response.text}")
-            try:
-                return response.json(), response.status_code
-            except requests.exceptions.JSONDecodeError:
-                return jsonify({"error": "Client node returned a non-JSON response."}), 502
-
-    except requests.exceptions.RequestException as e:
-        log_message(f"Error triggering training for bank {bank_id}: {str(e)}")
-        with state_lock:
-            GLOBAL_STATE["banks"][bank_id]["status"] = "error"
-        return jsonify({"error": "Failed to trigger training on client."}), 500
+    # Run the training request in a background thread to avoid blocking the UI
+    thread = threading.Thread(
+        target=_run_training_in_background, 
+        args=(api_url, global_weights, bank_id)
+    )
+    thread.daemon = True
+    thread.start()
+    
+    log_message(f"Local training for bank {bank_id} initiated in background.")
+    return jsonify({"message": f"Training initiated for bank {bank_id}."}), 202
 
 @app.route("/api/receive-weights/<bank_id>", methods=['POST'])
 def receive_weights(bank_id):
