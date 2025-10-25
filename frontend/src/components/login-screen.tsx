@@ -17,35 +17,6 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
-  const [mounted, setMounted] = useState(false)
-
-  useEffect(() => {
-    setMounted(true)
-  }, [])
-
-  if (!mounted) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 via-white to-purple-50 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 p-4">
-        <div className="w-full max-w-md">
-          <div className="bg-white/60 dark:bg-black/20 backdrop-blur-2xl border border-white/20 dark:border-white/10 shadow-2xl rounded-3xl p-8">
-            <div className="text-center">
-              <div className="p-4 bg-gradient-to-br from-blue-500 to-blue-600 rounded-2xl shadow-lg shadow-blue-500/25 mx-auto w-fit">
-                <Shield className="h-10 w-10 text-white" />
-              </div>
-              <h1 className="text-2xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent mt-4">
-                Loading...
-              </h1>
-            </div>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    onLogin(email, password)
-  }
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 via-white to-purple-50 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 p-4 relative overflow-hidden">
@@ -79,7 +50,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
           </CardHeader>
 
           <CardContent className="space-y-6">
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <div className="space-y-5">
               {/* Email field with glassmorphic input */}
               <div className="space-y-2">
                 <Label htmlFor="email" className="text-sm font-medium text-foreground">
@@ -129,13 +100,14 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
 
               {/* Submit button with premium styling */}
               <Button 
-                type="submit" 
+                type="button" 
+                onClick={() => onLogin(email, password)}
                 className="w-full h-11 text-base font-medium bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/30 transition-all duration-300 hover:-translate-y-0.5"
               >
                 <Lock className="h-4 w-4 mr-2" />
                 Sign In Securely
               </Button>
-            </form>
+            </div>
 
             {/* Demo credentials with glassmorphic cards */}
             <div className="border-t border-white/20 dark:border-white/10 pt-6">

@@ -1,53 +1,73 @@
-# backend/model.py
-import tensorflow as tf
-from tensorflow.python import keras # Explicit Keras import
-from typing import List
+from collections import OrderedDict
+from typing import List, Tuple
+
 import numpy as np
-import pickle
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.utils.data import DataLoader, TensorDataset
+
+class FraudModel(nn.Module):
+    """A PyTorch MLP model for binary classification."""
+    def __init__(self, input_dim: int = 30):
+        super(FraudModel, self).__init__()
+        self.layer_1 = nn.Linear(input_dim, 64)
+        self.dropout_1 = nn.Dropout(0.5)
+        self.layer_2 = nn.Linear(64, 32)
+        self.dropout_2 = nn.Dropout(0.5)
+        self.output_layer = nn.Linear(32, 1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = F.relu(self.layer_1(x))
+        x = self.dropout_1(x)
+        x = F.relu(self.layer_2(x))
+        x = self.dropout_2(x)
+        x = self.output_layer(x)
+        return x
 
 def create_model(input_shape: int):
-    """Creates the standard MLP model for binary classification."""
-    model = keras.models.Sequential([
-        keras.layers.Input(shape=(input_shape,)),
-        keras.layers.Dense(64, activation='relu', name='dense_1'),
-        keras.layers.Dropout(0.5),
-        keras.layers.Dense(32, activation='relu', name='dense_2'),
-        keras.layers.Dropout(0.5),
-        keras.layers.Dense(1, activation='sigmoid', name='output')
-    ])
-    model.compile(optimizer='adam', loss='binary_crossentropy', metrics=['accuracy'])
-    return model
+    return FraudModel(input_dim=input_shape)
 
-def set_weights(model: keras.Model, weights: List[np.ndarray]) -> None: # CHANGED: Replaced tf.keras.Model
-    """Sets the weights of a Keras model."""
-    model.set_weights(weights)
+def get_weights(model: torch.nn.Module) -> List[np.ndarray]:
+    return [val.cpu().numpy() for _, val in model.state_dict().items()]
 
-def get_weights(model: keras.Model) -> List[np.ndarray]: # CHANGED: Replaced tf.keras.Model
-    """Gets the weights of a Keras model."""
-    return model.get_weights()
+def set_weights(model: torch.nn.Module, weights: List[np.ndarray]) -> None:
+    params_dict = zip(model.state_dict().keys(), weights)
+    state_dict = OrderedDict({k: torch.from_numpy(v) for k, v in params_dict})
+    model.load_state_dict(state_dict, strict=True)
 
 def aggregate_weights_fedavg(weights_list: List[List[np.ndarray]], num_samples_list: List[int]) -> List[np.ndarray]:
-    """
-    Performs Federated Averaging (FedAvg) on a list of client weights,
-    weighted by the number of samples each client trained on.
-    """
-    if not weights_list or not num_samples_list:
-        return []
-    
     total_samples = sum(num_samples_list)
-    if total_samples == 0:
-        # Fallback if no samples, though this shouldn't happen in a valid scenario
-        return weights_list[0] if weights_list else []
-
-    avg_weights = []
-    num_layers = len(weights_list[0])
-    
-    for i in range(num_layers):
-        layer_weights = [client_weights[i] for client_weights in weights_list]
-        
-        # Calculate weighted average for the current layer
-        weighted_sum_layer = np.sum([layer_weights[j] * (num_samples_list[j] / total_samples) 
-                                     for j in range(len(layer_weights))], axis=0)
-        avg_weights.append(weighted_sum_layer)
-        
+    sample_fractions = np.array(num_samples_list) / total_samples
+    avg_weights = [np.zeros_like(layer) for layer in weights_list[0]]
+    for i, client_weights in enumerate(weights_list):
+        for j, layer_weights in enumerate(client_weights):
+            avg_weights[j] += layer_weights * sample_fractions[i]
     return avg_weights
+
+def train(model: torch.nn.Module, x_train: np.ndarray, y_train: np.ndarray, epochs: int, batch_size: int):
+    criterion = torch.nn.BCEWithLogitsLoss()
+    optimizer = torch.optim.Adam(model.parameters())
+    model.train()
+    dataset = TensorDataset(torch.from_numpy(x_train), torch.from_numpy(y_train).unsqueeze(1))
+    train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
+    for epoch in range(epochs):
+        for inputs, labels in train_loader:
+            optimizer.zero_grad()
+            outputs = model(inputs)
+            loss = criterion(outputs, labels)
+            loss.backward()
+            optimizer.step()
+
+def evaluate(model: torch.nn.Module, x_test: np.ndarray, y_test: np.ndarray) -> Tuple[float, float]:
+    criterion = torch.nn.BCEWithLogitsLoss()
+    model.eval()
+    dataset = TensorDataset(torch.from_numpy(x_test), torch.from_numpy(y_test).unsqueeze(1))
+    test_loader = DataLoader(dataset, batch_size=len(x_test))
+    with torch.no_grad():
+        for inputs, labels in test_loader:
+            outputs = model(inputs)
+            loss = criterion(outputs, labels).item()
+            predicted = torch.sigmoid(outputs) > 0.5
+            accuracy = (predicted == labels.bool()).sum().item() / len(labels)
+    return loss, accuracy

@@ -1,7 +1,7 @@
 import argparse, os, requests, pickle, threading, time
 from flask import Flask, request, jsonify
 from waitress import serve
-from model import create_model, set_weights, get_weights
+from model import create_model, set_weights, get_weights, train, evaluate
 from utils import load_data_from_bytes, weights_to_bytes
 
 app = Flask(__name__)
@@ -34,8 +34,8 @@ def train_local_model():
     global_weights = pickle.loads(request.files['global_weights'].read())
     set_weights(CLIENT_STATE["model"], global_weights)
     
-    CLIENT_STATE["model"].fit(CLIENT_STATE["x_train"], CLIENT_STATE["y_train"], epochs=3, batch_size=32, verbose=0)
-    loss, accuracy = CLIENT_STATE["model"].evaluate(CLIENT_STATE["x_test"], CLIENT_STATE["y_test"], verbose=0)
+    train(CLIENT_STATE["model"], CLIENT_STATE["x_train"], CLIENT_STATE["y_train"], epochs=3, batch_size=32)
+    loss, accuracy = evaluate(CLIENT_STATE["model"], CLIENT_STATE["x_test"], CLIENT_STATE["y_test"])
     
     try:
         files = {'weights': weights_to_bytes(get_weights(CLIENT_STATE["model"]))}
@@ -54,7 +54,6 @@ def status(): return jsonify({"status": CLIENT_STATE["status"]}), 200
 
 @app.route("/current-weights", methods=['GET'])
 def get_current_weights():
-    """Return the current model weights."""
     if CLIENT_STATE["model"] is None:
         return jsonify({"error": "Model not initialized."}), 400
     
@@ -65,16 +64,26 @@ def get_current_weights():
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
-def heartbeat_thread():
-    """Periodically sends a status update to the server."""
+def register_thread():
+    """Periodically tries to register with the server until successful."""
     while True:
         try:
-            payload = {"bank_id": CLIENT_STATE["bank_id"], "status": CLIENT_STATE["status"]}
-            requests.post(f"{CLIENT_STATE['server_url']}/api/heartbeat", json=payload, timeout=2)
-        except requests.exceptions.RequestException:
-            # This is expected if the server is temporarily down
-            pass
-        time.sleep(5) # Send a heartbeat every 5 seconds
+            payload = {"bank_id": CLIENT_STATE["bank_id"]}
+            print(f"[Client {CLIENT_STATE['bank_id'].upper()}] Attempting registration to {CLIENT_STATE['server_url']}/api/register with payload={payload}")
+            # Use a longer timeout to tolerate transient slowness in the server
+            # During startup, the server might be busy processing other requests
+            response = requests.post(f"{CLIENT_STATE['server_url']}/api/register", json=payload, timeout=10)
+            print(f"[Client {CLIENT_STATE['bank_id'].upper()}] Registration response: {response.status_code} {response.text}")
+            if response.status_code == 200:
+                print(f"[Client {CLIENT_STATE['bank_id'].upper()}] Registered with server successfully.")
+                break  # Exit the loop and thread on successful registration
+        except requests.exceptions.RequestException as e:
+            # Server is not ready yet or network error; log and retry
+            print(f"[Client {CLIENT_STATE['bank_id'].upper()}] Registration attempt failed: {e}. Will retry in 3s")
+        except Exception as e:
+            # Handle other unexpected exceptions
+            print(f"[Client {CLIENT_STATE['bank_id'].upper()}] Unexpected error during registration: {e}. Will retry in 3s")
+        time.sleep(3)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -84,8 +93,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     CLIENT_STATE["bank_id"], CLIENT_STATE["server_url"] = args.bank_id, args.server_url
     
-    # Start the heartbeat thread
-    threading.Thread(target=heartbeat_thread, daemon=True).start()
-    
+    # Show startup information for debugging
     print(f"--- Client Worker for Bank {args.bank_id.upper()} starting on port {args.port} with Waitress ---")
+    print(f"[Client {CLIENT_STATE['bank_id'].upper()}] Server URL: {CLIENT_STATE['server_url']}")
+    threading.Thread(target=register_thread, daemon=True).start()
+    
     serve(app, host="0.0.0.0", port=args.port)

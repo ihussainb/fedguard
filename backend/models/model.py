@@ -3,15 +3,19 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 class FraudModel(nn.Module):
-    def __init__(self, input_dim):
-        super().__init__()
-        # Define a simple MLP architecture
-        self.fc1 = nn.Linear(input_dim, 32)
-        self.fc2 = nn.Linear(32, 16)
-        self.fc3 = nn.Linear(16, 1) # Output for binary classification (changed from 16, 1 to 1)
+    """A PyTorch MLP model for binary classification."""
+    def __init__(self, input_dim: int = 30):
+        super(FraudModel, self).__init__()
+        self.layer_1 = nn.Linear(input_dim, 64)
+        self.dropout_1 = nn.Dropout(0.5)
+        self.layer_2 = nn.Linear(64, 32)
+        self.dropout_2 = nn.Dropout(0.5)
+        self.output_layer = nn.Linear(32, 1)
 
-    def forward(self, x):
-        x = F.relu(self.fc1(x))
-        x = F.relu(self.fc2(x))
-        x = self.fc3(x) # Raw logits for BCELossWithLogits
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = F.relu(self.layer_1(x))
+        x = self.dropout_1(x)
+        x = F.relu(self.layer_2(x))
+        x = self.dropout_2(x)
+        x = self.output_layer(x)
         return x

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { SidebarHeader } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
@@ -30,6 +30,7 @@ import { DataUpload } from "@/components/data-upload"
 import { RealTimeMonitoring } from "@/components/real-time-monitoring"
 import { Shield } from "lucide-react"
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { apiService } from '@/lib/api'
 
 interface MainLayoutProps {
   user: { 
@@ -41,13 +42,25 @@ interface MainLayoutProps {
     bankId?: string;
   }
   onLogout: () => void
-  systemState: any; // Prop to receive live data
 }
 
-export function MainLayout({ user, onLogout, systemState }: MainLayoutProps) {
+export function MainLayout({ user, onLogout }: MainLayoutProps) {
   const [activeTab, setActiveTab] = useState("dashboard")
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const { theme, setTheme } = useTheme()
+  const [systemState, setSystemState] = useState(null);
+
+  useEffect(() => {
+    const fetchStatus = async () => {
+      const status = await apiService.getSystemStatus();
+      if (status && !status.error) {
+        setSystemState(status);
+      }
+    };
+    fetchStatus();
+    const interval = setInterval(fetchStatus, 3000);
+    return () => clearInterval(interval);
+  }, []);
 
   const adminMenuItems = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },

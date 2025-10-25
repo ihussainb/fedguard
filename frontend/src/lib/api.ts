@@ -32,7 +32,7 @@ interface SystemState {
   is_aggregating: boolean;
 }
 
-const SERVER_API_BASE_URL = "/api";
+const SERVER_API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://global-server:5000/api";
 
 // This is the main function that gets all the data
 export const getSystemStatus = async (): Promise<SystemState> => {
@@ -159,6 +159,31 @@ export const getSystemLogs = async (): Promise<string[]> => {
   }
 };
 
+export const getAvailableModels = async () => {
+  try {
+    const response = await fetch(`/pred-api/models/available`);
+    if (!response.ok) return { error: `HTTP error! status: ${response.status}` };
+    return await response.json();
+  } catch (error) {
+    console.error('[API] Failed to fetch available models:', error);
+    return { error: "Could not connect to the server." };
+  }
+};
+
+export const getDynamicPrediction = async (transaction: any, model_version: string) => {
+    try {
+        const response = await fetch(`/pred-api/predict/dynamic`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ transaction, model_version }),
+        });
+        return await response.json();
+    } catch (error) {
+        console.error('[API] Failed to get dynamic prediction:', error);
+        return { error: "Could not connect to the server." };
+    }
+};
+
 // --- API Service Object for use in components ---
 export const apiService = {
   uploadData,
@@ -171,6 +196,10 @@ export const apiService = {
   triggerGlobalAggregation,
   
   getGlobalMetrics,  // Add the new function to the service object
+
+  getAvailableModels, // For admin dashboard
+
+  getDynamicPrediction, // For admin dashboard
   
   downloadGlobalModel  // Add download function to service object
 };

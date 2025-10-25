@@ -1,37 +1,58 @@
 services:
-  frontend:
-    build: ./frontend
-    container_name: frontend_ui
-    ports: ["3000:3000"]
-    # Add a delay to wait for the backend to be ready
-    command: sh -c "sleep 30 && npm run dev"
-    volumes: ["./frontend:/app", "/app/node_modules"]
-    depends_on: [global-server]
-
   global-server:
     build: ./backend
     container_name: global_server
-    ports: ["5000:5000"]
-    command: python server.py
-    volumes: ["./backend:/app"]
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./backend:/app
+    command: "waitress-serve --host 0.0.0.0 --port 5000 server:app"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   client-a:
     build: ./backend
     container_name: client-a
-    ports: ["8081:8081"]
-    command: python client.py --bank-id a --port 8081 --server-url http://global-server:5000
-    depends_on: [global-server]
+    ports:
+      - "8081:8081"
+    command: "python -u client.py --bank-id a --port 8081 --server-url http://global-server:5000"
+    depends_on:
+      global-server:
+        condition: service_healthy
 
   client-b:
     build: ./backend
     container_name: client-b
-    ports: ["8082:8082"]
-    command: python client.py --bank-id b --port 8082 --server-url http://global-server:5000
-    depends_on: [global-server]
+    ports:
+      - "8082:8082"
+    command: "python -u client.py --bank-id b --port 8082 --server-url http://global-server:5000"
+    depends_on:
+      global-server:
+        condition: service_healthy
 
   client-c:
     build: ./backend
     container_name: client-c
-    ports: ["8083:8083"]
-    command: python client.py --bank-id c --port 8083 --server-url http://global-server:5000
-    depends_on: [global-server]
+    ports:
+      - "8083:8083"
+    command: "python -u client.py --bank-id c --port 8083 --server-url http://global-server:5000"
+    depends_on:
+      global-server:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    container_name: frontend_ui
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    environment:
+      - NEXT_PUBLIC_API_BASE_URL=http://localhost:5000/api
+    depends_on:
+      global-server:
+        condition: service_healthy
