@@ -15,6 +15,7 @@ GLOBAL_STATE = {
         "c": {"name": "Bank C", "status": "offline", "has_data": False, "is_trained": False, "local_metrics": {}},
     },
     "global_model": {"status": "untrained", "round": 0, "accuracy": 0.0, "history": [], "weights": None},
+    "is_aggregating": False,
     "logs": []
 }
 
@@ -67,6 +68,7 @@ def get_status():
                     "round": GLOBAL_STATE["global_model"]["round"],
                     "accuracy": GLOBAL_STATE["global_model"]["accuracy"],
                     "history": GLOBAL_STATE["global_model"]["history"],
+                    "is_aggregating": GLOBAL_STATE.get("is_aggregating", False),
                 },
                 "logs": GLOBAL_STATE["logs"][:20] # Send only the last 20 logs
             }
@@ -148,28 +150,245 @@ def trigger_local_training(bank_id):
     threading.Thread(target=task).start()
     return jsonify({"message": "Training command sent."})
 
-@app.route("/api/trigger-global-aggregation", methods=['POST'])
-def trigger_global_aggregation():
-    log_message("Global Aggregation triggered.")
-    def task():
-        with state_lock:
-            trained_banks = {b: s for b, s in GLOBAL_STATE["banks"].items() if s["is_trained"]}
-        if len(trained_banks) < 2:
-            log_message("Aggregation failed: Not enough trained banks.")
-            return
-        weights_list = [info["weights"] for info in trained_banks.values()]
-        num_samples_list = [info["local_metrics"]["num_samples"] for info in trained_banks.values()]
-        avg_weights = aggregate_weights_fedavg(weights_list, num_samples_list)
-        with state_lock:
-            new_accuracy = np.mean([info["local_metrics"]["accuracy"] for info in trained_banks.values()])
-            GLOBAL_STATE["global_model"].update({"weights": avg_weights, "round": GLOBAL_STATE["global_model"]["round"] + 1, "accuracy": new_accuracy, "status": "trained"})
-            GLOBAL_STATE["global_model"]["history"].append({"round": GLOBAL_STATE["global_model"]["round"], "accuracy": new_accuracy})
-            for bank_id in trained_banks: GLOBAL_STATE["banks"][bank_id].update({"is_trained": False, "status": "ready", "weights": None})
-            log_message(f"Aggregation Round {GLOBAL_STATE['global_model']['round']} complete. New Global Acc: {new_accuracy:.4f}")
-    threading.Thread(target=task).start()
-    return jsonify({"message": "Aggregation started."})
+
+
+# --- THIS IS THE NEW, CRITICAL FUNCTION ---
+
+@app.route("/api/trigger-full-round", methods=['POST'])
+
+def trigger_full_round():
+
+    log_message("Full Training Round triggered by Admin.")
+
+    
+
+    with state_lock:
+
+        if GLOBAL_STATE.get("is_aggregating", False):
+
+            return jsonify({"error": "A round is already in progress."}), 400
+
+        GLOBAL_STATE["is_aggregating"] = True
+
+
+
+    def full_round_task():
+
+        try:
+
+            # --- Part 1: Command All Ready Clients to Train ---
+
+            with state_lock:
+
+                ready_banks = [bank_id for bank_id, state in GLOBAL_STATE["banks"].items() if state["has_data"] and state["status"] not in ["offline", "training", "error"]]
+
+                if len(ready_banks) < 2:
+
+                    log_message(f"Round failed: Not enough clients are ready for training. Found {len(ready_banks)}.")
+
+                    return
+
+                
+
+                log_message(f"Starting Round {GLOBAL_STATE['global_model']['round'] + 1}. Commanding banks: {ready_banks}")
+
+                global_weights_bytes = weights_to_bytes(GLOBAL_STATE["global_model"]["weights"])
+
+
+
+            threads = []
+
+            for bank_id in ready_banks:
+
+                with state_lock: GLOBAL_STATE["banks"][bank_id]["status"] = "training"
+
+                
+
+                def train_client(b_id, weights_bytes):
+
+                    try:
+
+                        client_port = 8081 + ord(b_id) - ord('a')
+
+                        client_url = f"http://client-{b_id}:{client_port}"
+
+                        files = {'global_weights': weights_bytes}
+
+                        requests.post(f"{client_url}/train", files=files, timeout=60)
+
+                    except Exception as e:
+
+                        log_message(f"ERROR: Training command for Bank {b_id.upper()} failed: {e}")
+
+                        with state_lock: GLOBAL_STATE["banks"][b_id]["status"] = "error"
+
+
+
+                thread = threading.Thread(target=train_client, args=(bank_id, global_weights_bytes))
+
+                threads.append(thread)
+
+                thread.start()
+
+
+
+            for t in threads:
+
+                t.join()
+
+
+
+            # --- Part 2: Wait for Clients to Finish (Polling) ---
+
+            log_message("Waiting for clients to complete local training...")
+
+            timeout = 60
+
+            start_time = time.time()
+
+            while time.time() - start_time < timeout:
+
+                with state_lock:
+
+                    trained_count = sum(1 for bank_id in ready_banks if GLOBAL_STATE["banks"][bank_id]["is_trained"])
+
+                if trained_count == len(ready_banks):
+
+                    log_message("All clients have completed training.")
+
+                    break
+
+                time.sleep(1)
+
+            else:
+
+                log_message("Round failed: Timed out waiting for clients to train.")
+
+                return
+
+
+
+            # --- Part 3: Aggregate Weights ---
+
+            with state_lock:
+
+                trained_banks_data = {b_id: GLOBAL_STATE["banks"][b_id] for b_id in ready_banks if GLOBAL_STATE["banks"][b_id]["is_trained"]}
+
+                if len(trained_banks_data) < 2:
+
+                    log_message(f"Aggregation failed: Only {len(trained_banks_data)} bank(s) completed training successfully.")
+
+                    return
+
+
+
+                weights_list = [info["weights"] for info in trained_banks_data.values()]
+
+                num_samples_list = [info["local_metrics"]["num_samples"] for info in trained_banks_data.values()]
+
+            
+
+            log_message(f"Aggregating weights from {len(trained_banks_data)} banks...")
+
+            avg_weights = aggregate_weights_fedavg(weights_list, num_samples_list)
+
+            
+
+            # --- Part 4: Evaluate the New Global Model ---
+
+            log_message("Evaluating new global model on participating clients...")
+
+            evaluation_accuracies = []
+
+            for bank_id in trained_banks_data:
+
+                try:
+
+                    client_port = 8081 + ord(bank_id) - ord('a')
+
+                    client_url = f"http://client-{bank_id}:{client_port}"
+
+                    files = {'weights': weights_to_bytes(avg_weights)}
+
+                    response = requests.post(f"{client_url}/evaluate", files=files, timeout=10)
+
+                    if response.status_code == 200:
+
+                        evaluation_accuracies.append(response.json()["accuracy"])
+
+                except Exception as e:
+
+                    log_message(f"ERROR: Failed to get evaluation from Bank {bank_id.upper()}: {e}")
+
+
+
+            if not evaluation_accuracies:
+
+                log_message("Evaluation failed: No clients returned results.")
+
+                return
+
+                
+
+            new_global_accuracy = np.mean(evaluation_accuracies)
+
+
+
+            # --- Part 5: Update Final State ---
+
+            with state_lock:
+
+                GLOBAL_STATE["global_model"].update({
+
+                    "weights": avg_weights, "round": GLOBAL_STATE["global_model"]["round"] + 1,
+
+                    "accuracy": new_global_accuracy, "status": "trained"
+
+                })
+
+                GLOBAL_STATE["global_model"]["history"].append({"round": GLOBAL_STATE["global_model"]["round"], "accuracy": new_global_accuracy})
+
+                for bank_id in trained_banks_data:
+
+                    GLOBAL_STATE["banks"][bank_id].update({"is_trained": False, "status": "ready"})
+
+                
+
+                log_message(f"Round {GLOBAL_STATE['global_model']['round']} complete. New Global Acc: {new_global_accuracy:.4f}")
+
+        
+
+        finally:
+
+            with state_lock:
+
+                GLOBAL_STATE["is_aggregating"] = False
+
+
+
+    threading.Thread(target=full_round_task).start()
+
+    return jsonify({"message": "Full training round initiated."})
+
+
+
+
+
+@app.route("/api/debug/get-global-weights", methods=['GET'])
+def get_global_weights_debug():
+    """A temporary debugging endpoint to inspect the raw model weights."""
+    with state_lock:
+        weights = GLOBAL_STATE["global_model"]["weights"]
+        if weights is None:
+            return jsonify({"error": "Global model not initialized yet."})
+        
+        # Convert numpy arrays to lists for JSON serialization
+        weights_as_lists = [w.tolist() for w in weights]
+        return jsonify({"weights": weights_as_lists})
+
 
 if __name__ == "__main__":
     log_message("--- Starting Central Server with Flask Dev Server (for debugging only) ---")
     # Run with better configuration for handling concurrent requests
     app.run(host="0.0.0.0", port=5000, use_reloader=False)
+

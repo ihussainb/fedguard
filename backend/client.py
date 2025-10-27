@@ -29,12 +29,16 @@ def receive_data():
 @app.route("/train", methods=['POST'])
 def train_local_model():
     if CLIENT_STATE["model"] is None: return jsonify({"error": "Model not initialized."}), 400
+
+    # Re-initialize the model to ensure a fresh start for each training round
+    CLIENT_STATE["model"] = create_model(CLIENT_STATE["x_train"].shape[1])
+
     CLIENT_STATE["status"] = "training"
     print(f"[Client {CLIENT_STATE['bank_id'].upper()}] Received training command.")
     global_weights = pickle.loads(request.files['global_weights'].read())
     set_weights(CLIENT_STATE["model"], global_weights)
     
-    train(CLIENT_STATE["model"], CLIENT_STATE["x_train"], CLIENT_STATE["y_train"], epochs=3, batch_size=32)
+    train(CLIENT_STATE["model"], CLIENT_STATE["x_train"], CLIENT_STATE["y_train"], epochs=1, batch_size=32)
     loss, accuracy = evaluate(CLIENT_STATE["model"], CLIENT_STATE["x_test"], CLIENT_STATE["y_test"])
     
     try:
@@ -51,6 +55,19 @@ def train_local_model():
 
 @app.route("/status", methods=['GET'])
 def status(): return jsonify({"status": CLIENT_STATE["status"]}), 200
+
+@app.route("/evaluate", methods=['POST'])
+def evaluate_model():
+    if CLIENT_STATE["model"] is None:
+        return jsonify({"error": "Model not initialized."}), 400
+    
+    try:
+        weights = pickle.loads(request.files['weights'].read())
+        set_weights(CLIENT_STATE["model"], weights)
+        _, accuracy = evaluate(CLIENT_STATE["model"], CLIENT_STATE["x_test"], CLIENT_STATE["y_test"])
+        return jsonify({"accuracy": accuracy})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route("/current-weights", methods=['GET'])
 def get_current_weights():

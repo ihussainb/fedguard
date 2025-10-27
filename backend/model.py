@@ -11,11 +11,13 @@ class FraudModel(nn.Module):
     """A PyTorch MLP model for binary classification."""
     def __init__(self, input_dim: int = 30):
         super(FraudModel, self).__init__()
-        self.layer_1 = nn.Linear(input_dim, 64)
+        # Reduced capacity to encourage gradual learning in federated rounds
+        # (smaller model makes the task harder and prevents instant overfitting)
+        self.layer_1 = nn.Linear(input_dim, 8)
         self.dropout_1 = nn.Dropout(0.5)
-        self.layer_2 = nn.Linear(64, 32)
+        self.layer_2 = nn.Linear(8, 4)
         self.dropout_2 = nn.Dropout(0.5)
-        self.output_layer = nn.Linear(32, 1)
+        self.output_layer = nn.Linear(4, 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = F.relu(self.layer_1(x))
@@ -47,7 +49,7 @@ def aggregate_weights_fedavg(weights_list: List[List[np.ndarray]], num_samples_l
 
 def train(model: torch.nn.Module, x_train: np.ndarray, y_train: np.ndarray, epochs: int, batch_size: int):
     criterion = torch.nn.BCEWithLogitsLoss()
-    optimizer = torch.optim.Adam(model.parameters())
+    optimizer = torch.optim.Adam(model.parameters(), lr=0.0001)
     model.train()
     dataset = TensorDataset(torch.from_numpy(x_train), torch.from_numpy(y_train).unsqueeze(1))
     train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)

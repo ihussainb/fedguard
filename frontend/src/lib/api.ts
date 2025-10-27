@@ -91,6 +91,18 @@ export const triggerGlobalAggregation = async () => {
   }
 };
 
+export const triggerFullRound = async () => {
+  try {
+    const response = await fetch(`${SERVER_API_BASE_URL}/trigger-full-round`, {
+      method: 'POST',
+    });
+    return await response.json();
+  } catch (error) {
+    console.error("Failed to trigger full round:", error);
+    return { error: "Could not connect to the server." };
+  }
+};
+
 // --- API Functions for the Local Clients (Bank Nodes) ---
 
 export const uploadDataToClient = async (bankId: string, file: File) => {
@@ -191,9 +203,11 @@ export const apiService = {
   // Add other methods as needed
   triggerTraining: triggerLocalTraining,
   
-  getSystemStatus,
+    getSystemStatus,
   
-  triggerGlobalAggregation,
+    triggerFullRound, // Add the new function
+  
+    triggerGlobalAggregation,
   
   getGlobalMetrics,  // Add the new function to the service object
 

@@ -18,14 +18,14 @@ export function AdminDashboard({ systemState }: AdminDashboardProps) {
 
   const handleStartTraining = async () => {
     try {
-      const result = await apiService.triggerGlobalAggregation();
+      const result = await apiService.triggerFullRound(); // Use the new endpoint
       if (result.error) {
         toast.error(result.error);
       } else {
-        toast.success('Global aggregation started successfully');
+        toast.success('Full training round initiated successfully');
       }
     } catch (error) {
-      toast.error('Failed to start global aggregation');
+      toast.error('Failed to start full training round');
     }
   }
 
@@ -56,10 +56,10 @@ export function AdminDashboard({ systemState }: AdminDashboardProps) {
           <Button 
             onClick={handleStartTraining} 
             className="bg-blue-600 hover:bg-blue-700"
-            disabled={systemState?.is_aggregating}
+            disabled={systemState?.global_model?.is_aggregating} // Use the new flag
           >
             <Play className="h-4 w-4 mr-2" />
-            Trigger Aggregation
+            Perform Full Round
           </Button>
         </div>
       </div>
