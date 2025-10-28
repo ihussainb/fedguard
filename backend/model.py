@@ -7,6 +7,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, TensorDataset
 
+
 class FraudModel(nn.Module):
     """A PyTorch MLP model for binary classification."""
     def __init__(self, input_dim: int = 30):
@@ -25,16 +26,20 @@ class FraudModel(nn.Module):
         x = self.output_layer(x)
         return x
 
+
 def create_model(input_shape: int):
     return FraudModel(input_dim=input_shape)
 
+
 def get_weights(model: torch.nn.Module) -> List[np.ndarray]:
     return [val.cpu().numpy() for _, val in model.state_dict().items()]
+
 
 def set_weights(model: torch.nn.Module, weights: List[np.ndarray]) -> None:
     params_dict = zip(model.state_dict().keys(), weights)
     state_dict = OrderedDict({k: torch.from_numpy(v) for k, v in params_dict})
     model.load_state_dict(state_dict, strict=True)
+
 
 def aggregate_weights_fedavg(weights_list: List[List[np.ndarray]], num_samples_list: List[int]) -> List[np.ndarray]:
     total_samples = sum(num_samples_list)
@@ -44,6 +49,7 @@ def aggregate_weights_fedavg(weights_list: List[List[np.ndarray]], num_samples_l
         for j, layer_weights in enumerate(client_weights):
             avg_weights[j] += layer_weights * sample_fractions[i]
     return avg_weights
+
 
 def train(model: torch.nn.Module, x_train: np.ndarray, y_train: np.ndarray, epochs: int, batch_size: int):
     criterion = torch.nn.BCEWithLogitsLoss()
@@ -58,6 +64,7 @@ def train(model: torch.nn.Module, x_train: np.ndarray, y_train: np.ndarray, epoc
             loss = criterion(outputs, labels)
             loss.backward()
             optimizer.step()
+
 
 def evaluate(model: torch.nn.Module, x_test: np.ndarray, y_test: np.ndarray) -> Tuple[float, float]:
     criterion = torch.nn.BCEWithLogitsLoss()
