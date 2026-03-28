@@ -15,6 +15,7 @@ from typing import Dict, Any
 import numpy as np
 import requests
 from flask import Flask, request, jsonify
+from mlflow.tracking import MlflowClient
 from flask_cors import CORS
 import mlflow
 import mlflow.pytorch
@@ -252,25 +253,60 @@ def trigger_global_aggregation():
             for bank_id in trained_clients:
                 GLOBAL_STATE["banks"][bank_id].update({"is_trained": False, "status": "ready", "weights": None})
 
-        # Step 6: Log the new global model to MLflow
-        try:
-            mlflow.set_tracking_uri('file:./mlruns')
-            run_name = f"global_round_{current_round}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-            with mlflow.start_run(run_name=run_name):
-                mlflow.log_param('num_clients', len(trained_clients))
-                mlflow.log_metric('aggregated_accuracy', new_accuracy, step=current_round)
-                
-                gm = create_model(input_shape=29)
-                set_weights(gm, aggregated_weights)
-                mlflow.pytorch.log_model(pytorch_model=gm, artifact_path=f"global_model_round_{current_round}")
-                log_message('MLflow: Logged aggregated model successfully.')
-        except Exception as e:
-            log_message(f'MLflow logging error: {e}')
+            # MLflow logging - Placed here to have access to all necessary variables
+            try:
+                mlflow.set_experiment("Default Experiment")
+                run_name = f"global_round_{current_round}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+                with mlflow.start_run(run_name=run_name) as run:
+                    mlflow.log_param('num_clients', len(trained_clients))
+                    mlflow.log_param('round', current_round)
+                    mlflow.log_metric('aggregated_accuracy', new_accuracy, step=current_round)
+                    
+                    gm = create_model(input_shape=29)
+                    set_weights(gm, aggregated_weights)
+                    mlflow.pytorch.log_model(
+                        pytorch_model=gm,
+                        artifact_path=f"global_model_round_{current_round}"
+                    )
+                    log_message(f'MLflow logged aggregated model for round {current_round}')
+            except Exception as e:
+                log_message(f'MLflow logging error: {e}')
 
         log_message(f"Aggregation complete for round {current_round}. New Accuracy: {new_accuracy:.4f}")
 
     threading.Thread(target=_run_aggregation, daemon=True).start()
     return jsonify({"message": "Aggregation process started"})
+
+
+@app.route('/api/mlflow/runs', methods=['GET'])
+def get_mlflow_runs():
+    """Endpoint to fetch formatted run data from MLflow."""
+    try:
+        mlflow.set_tracking_uri('file:./mlruns')
+        client = MlflowClient()
+        experiment = client.get_experiment_by_name("Default Experiment")
+        if not experiment:
+            return jsonify([]) # Return empty if experiment doesn't exist
+
+        # Use the correct experiment ID to search for runs
+        runs = client.search_runs(experiment_ids=[experiment.experiment_id], order_by=["start_time DESC"])
+
+        run_data = []
+        for run in runs:
+            # Extracting metrics and params safely
+            metrics = run.data.metrics
+            params = run.data.params
+            run_data.append({
+                'run_id': run.info.run_id,
+                'start_time': datetime.fromtimestamp(run.info.start_time / 1000).strftime('%Y-%m-%d %H:%M:%S'),
+                'accuracy': metrics.get('aggregated_accuracy'),
+                'round': params.get('round'),
+                'num_clients': params.get('num_clients'),
+            })
+        return jsonify(run_data)
+    except Exception as e:
+        log_message(f"ERROR: Could not fetch MLflow runs: {e}")
+        return jsonify({"error": str(e)}), 500
 
 
 if __name__ == "__main__":

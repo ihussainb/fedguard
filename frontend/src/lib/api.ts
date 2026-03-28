@@ -161,12 +161,26 @@ export const getSystemLogs = async (): Promise<string[]> => {
 
 export const getAvailableModels = async () => {
   try {
-    const response = await fetch(`/pred-api/models/available`);
-    if (!response.ok) return { error: `HTTP error! status: ${response.status}` };
-    return await response.json();
+    // Corrected to use the new endpoint on our existing server
+    const response = await fetch(`${SERVER_API_BASE_URL}/mlflow/runs`);
+    if (!response.ok) {
+      // Throw an error to be caught by the catch block
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    const data = await response.json();
+
+    // The dashboard component expects a specific data format.
+    // We need to transform the data from our API to match what the component needs.
+    return data.map((run: any) => ({
+      version: run.round || 'N/A', // Use round as version
+      stage: 'Production', // Hardcode for now
+      accuracy: run.accuracy || 0,
+      created_at: new Date(run.start_time).getTime() || 0,
+    }));
+
   } catch (error) {
-    console.error('[API] Failed to fetch available models:', error);
-    return { error: "Could not connect to the server." };
+    console.error('[API] Failed to fetch available models from /api/mlflow/runs:', error);
+    return []; // Return an empty array on error so the UI doesn't crash
   }
 };
 
